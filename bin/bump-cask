@@ -1,0 +1,68 @@
+#!/bin/bash
+# Bumps Casks/cortland.rb to the latest Cortland release, if it's behind.
+#
+#   bin/bump-cask [CASK_FILE]
+#
+# Reads the latest release of rodgtr1/cortland (GitHub's "latest" is never a
+# draft or a prerelease), downloads the DMG the cask's url names, computes its
+# SHA-256, checks it against the release's published .sha256 when there is
+# one, and rewrites version and sha256 in the cask. Prints what it did and
+# exits 0 either way; does nothing when the cask is current. It never commits:
+# the workflow (.github/workflows/bump-cask.yml) does that.
+#
+# Needs gh (authenticated, or GH_TOKEN set) and curl. In a GitHub Actions run
+# it also writes bumped=true|false and version=X.Y.Z to $GITHUB_OUTPUT.
+set -euo pipefail
+
+REPO="${CORTLAND_REPO:-rodgtr1/cortland}"
+CASK="${1:-$(cd "$(dirname "$0")/.." && pwd)/Casks/cortland.rb}"
+
+die() { echo "error: $*" >&2; exit 1; }
+output() { [ -z "${GITHUB_OUTPUT:-}" ] || echo "$1" >>"$GITHUB_OUTPUT"; }
+
+[ -f "$CASK" ] || die "no cask at $CASK"
+current="$(sed -n 's/^  version "\(.*\)"$/\1/p' "$CASK")"
+[ -n "$current" ] || die "couldn't read the version from $CASK"
+
+tag="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+latest="${tag#v}"
+[[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "latest release tag '$tag' isn't vX.Y.Z"
+
+newest="$(printf '%s\n%s\n' "$current" "$latest" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)"
+if [ "$current" = "$latest" ] || [ "$newest" = "$current" ]; then
+    echo "cask is current ($current; latest release $tag)"
+    output bumped=false
+    exit 0
+fi
+
+dmg="Cortland-$latest.dmg"
+base="https://github.com/$REPO/releases/download/$tag"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+echo "bumping $current -> $latest: downloading $base/$dmg"
+curl -fsSL --retry 3 -o "$tmp/$dmg" "$base/$dmg"
+sha="$(shasum -a 256 "$tmp/$dmg" | cut -d' ' -f1)"
+
+# The published checksum, when the release has one: the versioned DMG's, else
+# Cortland.dmg's (the two DMGs are the same file).
+published=""
+for name in "$dmg.sha256" "Cortland.dmg.sha256"; do
+    if curl -fsSL --retry 3 -o "$tmp/sum" "$base/$name" 2>/dev/null; then
+        published="$(cut -d' ' -f1 "$tmp/sum" | head -n1)"
+        [ "$published" = "$sha" ] || die "$dmg is $sha, but the release's $name says $published"
+        echo "matches the release's $name"
+        break
+    fi
+done
+[ -n "$published" ] || echo "the release has no .sha256; using the computed $sha"
+
+sed -e "s/^  version \".*\"$/  version \"$latest\"/" \
+    -e "s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$CASK" >"$tmp/cask.rb"
+grep -q "^  version \"$latest\"$" "$tmp/cask.rb" && grep -q "^  sha256 \"$sha\"$" "$tmp/cask.rb" ||
+    die "couldn't rewrite version and sha256 in $CASK"
+cat "$tmp/cask.rb" >"$CASK"
+
+echo "bumped $CASK to $latest ($sha)"
+output bumped=true
+output "version=$latest"

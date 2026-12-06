@@ -1,0 +1,38 @@
+name: Bump cask
+
+# Every 6 hours, and by hand: if rodgtr1/cortland has a newer release than
+# Casks/cortland.rb, update version and sha256 and push to main.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bump-cask
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bump to the latest release
+        id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bin/bump-cask
+
+      - name: Commit and push
+        if: steps.bump.outputs.bumped == 'true'
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/cortland.rb
+          git commit -m "cortland $VERSION"
+          git push origin HEAD:main
