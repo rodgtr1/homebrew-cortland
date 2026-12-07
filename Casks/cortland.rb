@@ -1,6 +1,6 @@
 cask "cortland" do
-  version "0.11.0"
-  sha256 "7312126265d91a3af2a95f66855f352dc0b45a924689910fba1a72a2cbe666be"
+  version "0.12.0"
+  sha256 "15eb6bca65e12ab8c72b226d612e21e81c32ab230cbaaf256d93411974d66540"
 
   url "https://github.com/rodgtr1/cortland/releases/download/v#{version}/Cortland-#{version}.dmg"
   name "Cortland"
